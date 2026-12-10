@@ -48,6 +48,11 @@ type StackSafe<T> = stacksafe::StackSafe<T>;
 #[cfg(not(feature = "stacker"))]
 type StackSafe<T> = T;
 
+/// Pointer travel that makes a press a drag. Windows' own is its drag rectangle (`SM_CXDRAG`,
+/// `SM_CYDRAG`, 4 px by default), and a mouse's jitter during a click there crosses 2 px.
+#[cfg(target_os = "windows")]
+const DRAG_THRESHOLD: f64 = 4.;
+#[cfg(not(target_os = "windows"))]
 const DRAG_THRESHOLD: f64 = 2.;
 const DEFAULT_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
 const HOVERABLE_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
