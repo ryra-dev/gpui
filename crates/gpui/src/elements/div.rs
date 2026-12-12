@@ -2094,7 +2094,10 @@ impl Element for Div {
             *handle.last_origin.borrow_mut() = bounds.origin - window.element_offset();
         }
         let content_size = if request_layout.child_layout_ids.is_empty() {
-            bounds.size
+            // `clamp_scroll_position` adds the padding to this, so the element's
+            // own size here would leave an empty padded container scrollable by
+            // its padding.
+            Size::default()
         } else if let Some(scroll_handle) = self.interactivity.tracked_scroll_handle.as_ref() {
             let mut state = scroll_handle.0.borrow_mut();
             state.child_bounds = Vec::with_capacity(request_layout.child_layout_ids.len());
@@ -5938,6 +5941,45 @@ mod tests {
         cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
 
+        assert_eq!(scroll_handle.max_offset().y, px(0.));
+    }
+
+    #[gpui::test]
+    fn test_padding_does_not_make_an_empty_container_scrollable(cx: &mut TestAppContext) {
+        struct EmptyContainer {
+            scroll_handle: ScrollHandle,
+        }
+
+        impl Render for EmptyContainer {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .id("container")
+                        .h(px(50.))
+                        .w(px(100.))
+                        .py(px(4.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll_handle),
+                )
+            }
+        }
+
+        let scroll_handle = ScrollHandle::new();
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let scroll_handle = scroll_handle.clone();
+                move |_, _| EmptyContainer { scroll_handle }
+            })
+            .into();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+
+        // A handle that was never drawn has no offset to scroll by either.
+        assert_eq!(scroll_handle.bounds().size.height, px(50.));
         assert_eq!(scroll_handle.max_offset().y, px(0.));
     }
 
