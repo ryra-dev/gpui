@@ -8,7 +8,9 @@ use objc2::{class, msg_send, rc::Retained};
     reason = "Preserve the existing file-copy pasteboard format"
 )]
 use objc2_app_kit::NSFilenamesPboardType;
-use objc2_app_kit::{NSPasteboard, NSPasteboardNameFind, NSPasteboardTypeString};
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardNameFind, NSPasteboardTypeHTML, NSPasteboardTypeString,
+};
 use objc2_foundation::{NSArray, NSData, NSString};
 use objc2_uniform_type_identifiers::UTType;
 use smallvec::SmallVec;
@@ -152,7 +154,11 @@ impl Pasteboard {
                 }
             });
 
-        Some(ClipboardEntry::String(ClipboardString { text, metadata }))
+        Some(ClipboardEntry::String(ClipboardString {
+            text,
+            metadata,
+            html: None,
+        }))
     }
 
     fn data_for_type(&self, kind: &NSString) -> Option<Vec<u8>> {
@@ -184,6 +190,8 @@ impl Pasteboard {
                         if combined.metadata.is_none() {
                             combined.metadata = string.metadata;
                         }
+                        // One string's HTML is not the whole of a joined text.
+                        combined.html = None;
                     } else {
                         text = Some(string);
                     }
@@ -217,11 +225,19 @@ impl Pasteboard {
     }
 
     fn write_plaintext(&self, string: &ClipboardString) {
-        // SAFETY: NSPasteboardTypeString is an immutable AppKit constant.
+        // SAFETY: NSPasteboardTypeString and NSPasteboardTypeHTML are immutable AppKit constants.
         unsafe {
             let text_bytes = NSData::with_bytes(string.text.as_bytes());
             self.inner
                 .setData_forType(Some(&text_bytes), NSPasteboardTypeString);
+
+            if let Some(html) = string.html.as_ref() {
+                // A reader that finds no charset guesses one.
+                let html = NSString::from_str(&format!("<meta charset=\"utf-8\">{html}"));
+                if !self.inner.setString_forType(&html, NSPasteboardTypeHTML) {
+                    log::error!("Failed to write HTML to the pasteboard");
+                }
+            }
 
             if let Some(metadata) = string.metadata.as_ref() {
                 let hash_bytes = ClipboardString::text_hash(&string.text).to_be_bytes();

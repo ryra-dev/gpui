@@ -9,7 +9,9 @@ use filedescriptor::Pipe;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
-use crate::linux::platform::{PIPE_READ_TIMEOUT, clipboard_image, read_fd_with_timeout};
+use crate::linux::platform::{
+    HTML_MIME_TYPE, PIPE_READ_TIMEOUT, clipboard_image, html_bytes, read_fd_with_timeout,
+};
 use gpui::{ClipboardImagePreferences, ClipboardItem, Image, ImageFormat};
 
 /// Text mime types that we'll offer to other programs.
@@ -190,6 +192,9 @@ impl Clipboard {
         if let Some(image) = clipboard_image(item) {
             types.push(image.format.mime_type().to_string());
         }
+        if item.html().is_some() {
+            types.push(HTML_MIME_TYPE.to_owned());
+        }
         if item.text().is_some() {
             types.extend(TEXT_MIME_TYPES.map(str::to_owned));
         }
@@ -204,6 +209,10 @@ impl Clipboard {
             && image.format.mime_type() == mime_type
         {
             self.send_bytes(fd, image.bytes.clone());
+        } else if mime_type == HTML_MIME_TYPE
+            && let Some(html) = contents.html()
+        {
+            self.send_bytes(fd, html_bytes(html));
         } else if TEXT_MIME_TYPES.contains(&mime_type.as_str())
             && let Some(text) = contents.text()
         {
