@@ -3393,6 +3393,7 @@ impl ClipboardItem {
             entries: vec![ClipboardEntry::String(ClipboardString {
                 text,
                 metadata: Some(metadata),
+                html: None,
             })],
         }
     }
@@ -3419,7 +3420,7 @@ impl ClipboardItem {
         let mut answer = String::new();
 
         for entry in self.entries.iter() {
-            if let ClipboardEntry::String(ClipboardString { text, metadata: _ }) = entry {
+            if let ClipboardEntry::String(ClipboardString { text, .. }) = entry {
                 answer.push_str(text);
             }
         }
@@ -3449,6 +3450,14 @@ impl ClipboardItem {
             Some(ClipboardEntry::String(clipboard_string)) if self.entries.len() == 1 => {
                 clipboard_string.metadata.as_ref()
             }
+            _ => None,
+        }
+    }
+
+    /// If this item is one ClipboardEntry::String, returns its HTML.
+    pub fn html(&self) -> Option<&str> {
+        match self.entries.as_slice() {
+            [ClipboardEntry::String(string)] => string.html.as_deref(),
             _ => None,
         }
     }
@@ -3787,6 +3796,10 @@ pub struct ClipboardString {
     pub text: String,
     /// Optional metadata associated with this clipboard string.
     pub metadata: Option<String>,
+    /// The same content as an HTML fragment, which an application that takes rich text pastes
+    /// instead of the text. Linux, macOS and Windows write it to the system clipboard beside the
+    /// text, and nothing reads it back from another application.
+    pub html: Option<String>,
 }
 
 impl ClipboardString {
@@ -3795,7 +3808,14 @@ impl ClipboardString {
         Self {
             text,
             metadata: None,
+            html: None,
         }
+    }
+
+    /// Return a new clipboard string that also carries the given HTML fragment.
+    pub fn with_html(mut self, html: String) -> Self {
+        self.html = Some(html);
+        self
     }
 
     /// Return a new clipboard item with the metadata replaced by the given metadata,
@@ -3836,10 +3856,7 @@ impl ClipboardString {
 
 impl From<String> for ClipboardString {
     fn from(value: String) -> Self {
-        Self {
-            text: value,
-            metadata: None,
-        }
+        Self::new(value)
     }
 }
 

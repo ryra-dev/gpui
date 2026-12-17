@@ -28,6 +28,8 @@ static CLIPBOARD_HASH_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal text hash")));
 static CLIPBOARD_METADATA_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal metadata")));
+static CLIPBOARD_HTML_FORMAT: LazyLock<u32> =
+    LazyLock::new(|| register_clipboard_format(windows::core::w!("HTML Format")));
 static CLIPBOARD_SVG_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("image/svg+xml")));
 static CLIPBOARD_GIF_FORMAT: LazyLock<u32> =
@@ -80,6 +82,9 @@ pub(crate) fn write_to_clipboard(item: ClipboardItem) {
                 ClipboardEntry::Image(image) => write_image(image)?,
                 ClipboardEntry::ExternalPaths(_) => {}
             }
+        }
+        if let Some(html) = item.html() {
+            write_html(html)?;
         }
         Ok(())
     })();
@@ -198,6 +203,33 @@ fn write_string(item: &ClipboardString) -> Result<()> {
     Ok(())
 }
 
+fn write_html(html: &str) -> Result<()> {
+    // The format is UTF-8, and readers take it as a C string.
+    let mut bytes = cf_html(html).into_bytes();
+    bytes.push(0);
+    set_clipboard_bytes(&bytes, *CLIPBOARD_HTML_FORMAT)
+}
+
+/// An HTML fragment as the "HTML Format" clipboard format holds it: inside a document, under a
+/// header that says at which byte each of the two starts and ends.
+/// <https://learn.microsoft.com/en-us/windows/win32/dataxchg/html-clipboard-format>
+fn cf_html(fragment: &str) -> String {
+    const START: &str = "<html><body><!--StartFragment-->";
+    const END: &str = "<!--EndFragment--></body></html>";
+    // Each offset is written with ten digits, so the header is as long whatever they are.
+    let header = |[start_html, end_html, start_fragment, end_fragment]: [usize; 4]| {
+        format!(
+            "Version:0.9\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\nStartFragment:{start_fragment:010}\r\nEndFragment:{end_fragment:010}\r\n"
+        )
+    };
+    let start_html = header([0; 4]).len();
+    let start_fragment = start_html + START.len();
+    let end_fragment = start_fragment + fragment.len();
+    let end_html = end_fragment + END.len();
+    let header = header([start_html, end_html, start_fragment, end_fragment]);
+    format!("{header}{START}{fragment}{END}")
+}
+
 fn write_image(item: &Image) -> Result<()> {
     let native_format = match item.format {
         ImageFormat::Svg => Some(*CLIPBOARD_SVG_FORMAT),
@@ -237,7 +269,11 @@ fn read_string() -> Option<ClipboardEntry> {
     // Normalize to LF so that apps the same line endings on every platform.
     let text = get_clipboard_string(CF_UNICODETEXT.0 as u32)?.replace("\r\n", "\n");
     let metadata = read_clipboard_metadata(&text);
-    Some(ClipboardEntry::String(ClipboardString { text, metadata }))
+    Some(ClipboardEntry::String(ClipboardString {
+        text,
+        metadata,
+        html: None,
+    }))
 }
 
 fn read_clipboard_metadata(text: &str) -> Option<String> {

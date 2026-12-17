@@ -1325,6 +1325,18 @@ pub(super) fn get_xkb_compose_state(cx: &xkb::Context) -> Option<xkb::compose::S
     state
 }
 
+/// The mime type an HTML fragment is offered as on X11 and Wayland.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) const HTML_MIME_TYPE: &str = "text/html";
+
+/// What [`HTML_MIME_TYPE`] holds for an HTML fragment. A reader that finds no charset guesses
+/// one, so this names it the way Chromium and Firefox do in what they copy.
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(super) fn html_bytes(html: &str) -> Vec<u8> {
+    format!("<meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">{html}")
+        .into_bytes()
+}
+
 #[cfg(feature = "wayland")]
 pub(super) const PIPE_READ_TIMEOUT: Duration = Duration::from_secs(4);
 
