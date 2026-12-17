@@ -28,6 +28,8 @@ static CLIPBOARD_HASH_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal text hash")));
 static CLIPBOARD_METADATA_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal metadata")));
+static CLIPBOARD_HTML_FORMAT: LazyLock<u32> =
+    LazyLock::new(|| register_clipboard_format(windows::core::w!("HTML Format")));
 static CLIPBOARD_PNG_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("PNG")));
 
@@ -190,10 +192,36 @@ fn prepare_formats(item: &ClipboardItem) -> Result<Vec<(u32, Owned<HGLOBAL>)>> {
     if let Some(index) = file_index {
         formats.insert(index, (CF_HDROP.0 as u32, paths.into_global()?));
     }
+    if let Some(html) = item.html() {
+        // The format is UTF-8, and readers take it as a C string.
+        let mut bytes = cf_html(html).into_bytes();
+        bytes.push(0);
+        formats.push((*CLIPBOARD_HTML_FORMAT, global_bytes(&bytes)?));
+    }
     if let Some(png) = png_fallback(item) {
         formats.push((*CLIPBOARD_PNG_FORMAT, global_bytes(&png)?));
     }
     Ok(formats)
+}
+
+/// An HTML fragment as the "HTML Format" clipboard format holds it: inside a document, under a
+/// header that says at which byte each of the two starts and ends.
+/// <https://learn.microsoft.com/en-us/windows/win32/dataxchg/html-clipboard-format>
+fn cf_html(fragment: &str) -> String {
+    const START: &str = "<html><body><!--StartFragment-->";
+    const END: &str = "<!--EndFragment--></body></html>";
+    // Each offset is written with ten digits, so the header is as long whatever they are.
+    let header = |[start_html, end_html, start_fragment, end_fragment]: [usize; 4]| {
+        format!(
+            "Version:0.9\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\nStartFragment:{start_fragment:010}\r\nEndFragment:{end_fragment:010}\r\n"
+        )
+    };
+    let start_html = header([0; 4]).len();
+    let start_fragment = start_html + START.len();
+    let end_fragment = start_fragment + fragment.len();
+    let end_html = end_fragment + END.len();
+    let header = header([start_html, end_html, start_fragment, end_fragment]);
+    format!("{header}{START}{fragment}{END}")
 }
 
 pub(crate) fn read_from_clipboard(
@@ -377,7 +405,11 @@ fn read_string() -> Option<ClipboardEntry> {
     // Normalize to LF so that apps the same line endings on every platform.
     let text = get_clipboard_string(CF_UNICODETEXT.0 as u32)?.replace("\r\n", "\n");
     let metadata = read_clipboard_metadata(&text);
-    Some(ClipboardEntry::String(ClipboardString { text, metadata }))
+    Some(ClipboardEntry::String(ClipboardString {
+        text,
+        metadata,
+        html: None,
+    }))
 }
 
 fn read_clipboard_metadata(text: &str) -> Option<String> {

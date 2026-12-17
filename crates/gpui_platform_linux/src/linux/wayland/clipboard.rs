@@ -11,7 +11,8 @@ use wayland_client::{Connection, Proxy as _, protocol::wl_data_offer::WlDataOffe
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
 
 use crate::linux::platform::{
-    MAX_PIPE_READ_BYTES, PIPE_READ_TIMEOUT, clipboard_image, read_fd_with_deadline,
+    HTML_MIME_TYPE, MAX_PIPE_READ_BYTES, PIPE_READ_TIMEOUT, clipboard_image, html_bytes,
+    read_fd_with_deadline,
 };
 use gpui::{
     BackgroundExecutor, ClipboardImagePreferences, ClipboardItem, ClipboardReadError, Image,
@@ -293,6 +294,9 @@ impl Clipboard {
         if let Some(image) = clipboard_image(item) {
             types.push(image.format.mime_type().to_string());
         }
+        if item.html().is_some() {
+            types.push(HTML_MIME_TYPE.to_owned());
+        }
         if item.text().is_some() {
             types.extend(TEXT_MIME_TYPES.map(str::to_owned));
         }
@@ -307,6 +311,10 @@ impl Clipboard {
             && image.format.mime_type() == mime_type
         {
             self.send_bytes(fd, image.bytes.clone());
+        } else if mime_type == HTML_MIME_TYPE
+            && let Some(html) = contents.html()
+        {
+            self.send_bytes(fd, html_bytes(html));
         } else if TEXT_MIME_TYPES.contains(&mime_type.as_str())
             && let Some(text) = contents.text()
         {

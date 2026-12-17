@@ -46,7 +46,7 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use crate::linux::platform::clipboard_image;
+use crate::linux::platform::{HTML_MIME_TYPE, clipboard_image, html_bytes};
 use gpui::{ClipboardImagePreferences, ClipboardItem, ClipboardKind, Image, ImageFormat};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 
@@ -77,7 +77,7 @@ x11rb::atom_manager! {
         TEXT,
         TEXT_MIME_UNKNOWN: b"text/plain",
 
-        // HTML: b"text/html",
+        HTML: HTML_MIME_TYPE.as_bytes(),
         // URI_LIST: b"text/uri-list",
 
         // This is just some random name for the property on our window, into which
@@ -1127,6 +1127,14 @@ impl Clipboard {
             data.push(ClipboardData {
                 bytes: text.unwrap_or_default().into_bytes(),
                 format: self.inner.atoms.UTF8_STRING,
+            });
+        }
+        if let ClipboardKind::Standard = selection
+            && let Some(html) = item.html()
+        {
+            data.push(ClipboardData {
+                bytes: html_bytes(html),
+                format: self.inner.atoms.HTML,
             });
         }
         self.inner.write(data, selection, wait)
