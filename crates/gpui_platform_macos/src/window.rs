@@ -2368,7 +2368,8 @@ impl PlatformWindow for MacWindow {
         // A moved view reaches the screen with the current transaction, ahead of a
         // drawable presented on its own. The scene that moves its opening goes with it,
         // which is settled before the drawable is taken: one asked for ahead is never waited for.
-        let in_step = native_view_layout.moves_views() && !this.renderer.presents_with_transaction();
+        let in_step =
+            native_view_layout.moves_views() && !this.renderer.presents_with_transaction();
         if in_step {
             this.renderer.set_presents_with_transaction(true);
         }
