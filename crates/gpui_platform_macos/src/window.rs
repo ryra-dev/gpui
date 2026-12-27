@@ -2364,6 +2364,14 @@ impl PlatformWindow for MacWindow {
 
     fn draw(&self, scene: &gpui::Scene) -> gpui::DrawOutcome {
         let mut this = self.0.lock();
+        let native_view_layout = native_views::plan_layout(&this, scene);
+        // A moved view reaches the screen with the current transaction, ahead of a
+        // drawable presented on its own. The scene that moves its opening goes with it,
+        // which is settled before the drawable is taken: one asked for ahead is never waited for.
+        let in_step = native_view_layout.moves_views() && !this.renderer.presents_with_transaction();
+        if in_step {
+            this.renderer.set_presents_with_transaction(true);
+        }
         let acquired = if let Some(view_link) = &self.2 {
             let result = this.drawable.for_draw(
                 &this.renderer,
@@ -2381,7 +2389,6 @@ impl PlatformWindow for MacWindow {
         } else {
             Acquired::Synchronous
         };
-        let native_view_layout = native_views::plan_layout(&this, scene);
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
         match acquired {
@@ -2389,6 +2396,9 @@ impl PlatformWindow for MacWindow {
             Acquired::Synchronous => this.renderer.draw(scene),
             Acquired::Failed => log::error!("failed to retrieve next drawable"),
             Acquired::Pending => unreachable!("deferred above"),
+        }
+        if in_step {
+            this.renderer.set_presents_with_transaction(false);
         }
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);

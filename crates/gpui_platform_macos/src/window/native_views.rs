@@ -331,11 +331,9 @@ extern "C" fn container_perform_key_equivalent(_: &AnyObject, _: Sel, _: *mut An
 
 /// Shows the scene's native view background behind the window's content.
 ///
-/// A view's frame change reaches the screen a frame or two before the scene
-/// that moves its opening, so the opening briefly uncovers whatever is behind
-/// the views. That is the window's background, which is given the color the
-/// scene asks for. Presenting scenes in step with AppKit would close the gap,
-/// but costs every frame of a window that shows a native view.
+/// A view that has not drawn all of its new size leaves part of its opening
+/// uncovered. What shows there is the window's background, which is given the
+/// color the scene asks for.
 ///
 /// The color stays until a scene without native views is drawn. The last
 /// view's opening is still on screen when the view goes, and would show the
@@ -377,6 +375,12 @@ pub(super) struct Layout {
     placements: Vec<(NativeViewId, Option<Placement>)>,
     /// The views the scene shows, from back to front, if that order changed.
     stacking: Option<Vec<NativeViewId>>,
+}
+
+impl Layout {
+    pub(super) fn moves_views(&self) -> bool {
+        !self.placements.is_empty()
+    }
 }
 
 /// Works out which attached views the scene moves, shows, hides, or restacks.
