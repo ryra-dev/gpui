@@ -2269,7 +2269,16 @@ impl PlatformWindow for MacWindow {
         let native_view_layout = native_views::plan_layout(&this, scene);
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
+        // A moved view reaches the screen with the current transaction, ahead of a
+        // drawable presented on its own. The scene that moves its opening goes with it.
+        let in_step = native_view_layout.moves_views() && !this.renderer.presents_with_transaction();
+        if in_step {
+            this.renderer.set_presents_with_transaction(true);
+        }
         this.renderer.draw(scene);
+        if in_step {
+            this.renderer.set_presents_with_transaction(false);
+        }
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);
     }
