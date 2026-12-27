@@ -1978,7 +1978,7 @@ mod tests {
     }
 
     #[crate::test]
-    fn test_standalone_modifier_tap_switches_input_modality_to_keyboard(cx: &mut TestAppContext) {
+    fn test_standalone_modifier_tap_keeps_input_modality(cx: &mut TestAppContext) {
         let (mut cx, action_count, _) =
             setup_pending_input_test(cx, [KeyBinding::new("shift", TestAction, Some("Terminal"))]);
 
@@ -1998,11 +1998,11 @@ mod tests {
         assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
         assert_eq!(action_count.get(), 0);
 
-        // Pressing a modifier alone does not switch modality until release synthesizes the tap.
+        // The tap is dispatched, and the pointer still hovers what it rests on.
         cx.simulate_modifiers_change(Modifiers::shift());
         assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
         cx.simulate_modifiers_change(Modifiers::none());
-        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        assert!(!cx.update(|window, _| window.last_input_was_keyboard()));
         assert_eq!(action_count.get(), 1);
     }
 
