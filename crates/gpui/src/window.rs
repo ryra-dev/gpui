@@ -7043,11 +7043,6 @@ impl Window {
                             key_char: None,
                             modifiers: Modifiers::default(),
                         });
-                        if self.last_input_modality != InputModality::Keyboard {
-                            self.last_input_modality = InputModality::Keyboard;
-                            self.update_hover_styles(cx);
-                            self.refresh();
-                        }
                     }
                 }
 
