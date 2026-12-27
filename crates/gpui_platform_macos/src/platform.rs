@@ -439,12 +439,14 @@ impl MacPlatform {
                     if Self::os_version() >= Version::new(12, 0, 0) {
                         item.setAllowsAutomaticKeyEquivalentLocalization(false);
                     }
-                    set_menu_shortcut(
-                        &item,
-                        keymap
-                            .bindings_for_action_in_context(action.as_ref(), &[])
-                            .next_back(),
-                    );
+                    let mut binding = keymap
+                        .bindings_for_action_in_context(action.as_ref(), &[])
+                        .next_back();
+                    if selector != sel!(handleGPUIMenuItem:) {
+                        binding = binding
+                            .or_else(|| keymap.bindings_for_action(action.as_ref()).next_back());
+                    }
+                    set_menu_shortcut(&item, binding);
 
                     if *checked {
                         item.setState(NSControlStateValueOn);
@@ -1645,7 +1647,16 @@ extern "C-unwind" fn validate_menu_item(this: &AnyObject, _: Sel, item: *mut NSM
 
 fn set_menu_shortcut(item: &NSMenuItem, binding: Option<&KeyBinding>) {
     let mut mask = NSEventModifierFlags::empty();
-    let key = if let Some([stroke]) = binding.map(KeyBinding::keystrokes) {
+    let stroke = match binding.map(KeyBinding::keystrokes) {
+        Some([stroke]) => Some(stroke),
+        _ => None,
+    };
+    // AppKit sends `copy:` and its siblings to a focused native view, such as a web view,
+    // without validating them here, so clearing their shortcut would take it from that view.
+    if stroke.is_none() && item.action() != Some(sel!(handleGPUIMenuItem:)) {
+        return;
+    }
+    let key = if let Some(stroke) = stroke {
         let modifiers = stroke.modifiers();
         mask.set(NSEventModifierFlags::Command, modifiers.platform);
         mask.set(NSEventModifierFlags::Control, modifiers.control);
