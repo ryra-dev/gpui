@@ -3,14 +3,17 @@
 
 use gpui_util::collections::FxHashMap;
 use std::cell::RefCell;
+use std::pin::pin;
 use std::rc::Rc;
 
 use futures::StreamExt as _;
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
+use futures::future::{Either, select};
 use gpui::{
     BackgroundExecutor, ForegroundExecutor, SharedString, SystemNotification,
     SystemNotificationResponse, Task,
 };
+use notify_rust::NotificationResponse;
 
 /// The XDG action key invoked when the user activates the notification body
 /// rather than a specific action button.
@@ -22,6 +25,8 @@ pub(crate) struct SystemNotificationState {
     response_sender: mpsc::UnboundedSender<SystemNotificationResponse>,
     response_receiver: Option<mpsc::UnboundedReceiver<SystemNotificationResponse>>,
     callback: ResponseCallback,
+    /// Dropping a sender closes the notification it stands for.
+    shown: RefCell<FxHashMap<SharedString, oneshot::Sender<()>>>,
     _response_task: Option<Task<()>>,
 }
 
@@ -32,6 +37,7 @@ impl SystemNotificationState {
             response_sender,
             response_receiver: Some(response_receiver),
             callback: Rc::new(RefCell::new(None)),
+            shown: RefCell::default(),
             _response_task: None,
         }
     }
@@ -48,8 +54,13 @@ impl SystemNotificationState {
         let sender = self.response_sender.clone();
         let tag = notification.tag;
         let body = notification.body;
-        // `show` connects to the session bus and `wait_for_action` blocks
-        // until the notification closes, so both run off the UI thread.
+        let (shown, dismissed) = oneshot::channel();
+        {
+            let mut all = self.shown.borrow_mut();
+            all.retain(|_, shown| !shown.is_canceled());
+            all.insert(tag.clone(), shown);
+        }
+        // `show` blocks on the session bus, so it runs off the UI thread.
         executor
             .dedicated()
             .name("system-notification")
@@ -58,12 +69,13 @@ impl SystemNotificationState {
                     built.body(&escape_markup(&body));
                 }
                 match built.show() {
-                Ok(handle) => handle.wait_for_action(|action| {
-                    let action_id = match action {
-                        // Sent by `notify-rust` when the notification closes
-                        // without being activated.
-                        "__closed" => return,
-                        transport_id => {
+                    Ok(handle) => {
+                        let answered = handle.wait_for_action_async(|response| {
+                            let transport_id = match response {
+                                NotificationResponse::Default => DEFAULT_ACTION,
+                                NotificationResponse::Action(transport_id) => transport_id,
+                                _ => return,
+                            };
                             let Some(action_id) = response_action_id(transport_id, &action_ids)
                             else {
                                 log::warn!(
@@ -71,23 +83,22 @@ impl SystemNotificationState {
                                 );
                                 return;
                             };
-                            action_id
+                            sender
+                                .unbounded_send(SystemNotificationResponse { tag, action_id })
+                                .ok();
+                        });
+                        if let Either::Right(_) = select(pin!(answered), dismissed).await {
+                            handle.close_async().await;
                         }
-                    };
-                    sender
-                        .unbounded_send(SystemNotificationResponse { tag, action_id })
-                        .ok();
-                }),
-                Err(error) => log::warn!("failed to show system notification: {error}"),
+                    }
+                    Err(error) => log::warn!("failed to show system notification: {error}"),
                 }
             })
             .detach();
     }
 
-    pub(crate) fn dismiss(&self, _tag: &str) {
-        // The XDG notifications protocol only allows closing via the
-        // server-assigned id on a live handle, which `wait_for_action`
-        // consumes; stale notifications simply age out of the shade.
+    pub(crate) fn dismiss(&self, tag: &str) {
+        self.shown.borrow_mut().remove(tag);
     }
 
     pub(crate) fn on_response(
