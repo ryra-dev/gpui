@@ -2596,16 +2596,26 @@ impl PlatformWindow for MacWindow {
     }
 
     fn start_window_move(&self) {
-        let this = self.0.lock();
-        if this.simple_fullscreen_state.is_some() {
+        let (native_window, last_left_mouse_down_event) = {
+            let state = self.0.lock();
+            if state.simple_fullscreen_state.is_some() {
+                return;
+            }
+            (
+                state.native_window,
+                state.last_left_mouse_down_event.clone(),
+            )
+        };
+        let Some(last_left_mouse_down_event) = last_left_mouse_down_event else {
+            log::warn!("start_window_move declined: the left mouse button is not down");
             return;
-        }
-        let window = this.native_window;
+        };
 
+        // AppKit asks for the original mouse-down event here. Given the later drag event, macOS 27
+        // often ends the move before it begins.
         unsafe {
-            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let event: *mut AnyObject = msg_send![app, currentEvent];
-            let _: () = msg_send![window, performWindowDragWithEvent: event];
+            let event = Retained::as_ptr(&last_left_mouse_down_event);
+            let _: () = msg_send![native_window, performWindowDragWithEvent: event];
         }
     }
 
