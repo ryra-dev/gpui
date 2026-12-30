@@ -5,8 +5,8 @@ use futures::{StreamExt, channel::mpsc};
 use gpui::{AppContext, WindowBounds, WindowOptions, WindowVisibility};
 use gpui::{AsyncApp, EmptyView, Window, WindowHandle};
 use objc2::{MainThreadMarker, class, msg_send, rc::Retained};
-use objc2_app_kit::{NSApplication, NSCursor, NSView};
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName};
+use objc2_app_kit::{NSApplication, NSCursor, NSEvent, NSEventModifierFlags, NSEventType, NSView};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSPoint};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub(crate) fn native_view(window: &Window) -> objc2::rc::Retained<NSView> {
@@ -166,6 +166,59 @@ async fn open_window(show: bool, cx: &mut AsyncApp) -> WindowHandle<EmptyView> {
     cx.open_window(options, |_, cx| cx.new(|_| EmptyView))
         .await
         .unwrap()
+}
+
+#[test]
+async fn a_window_move_the_system_does_not_begin_follows_the_drag(cx: &mut AsyncApp) {
+    let handle = open_window(true, cx).await;
+    let view = handle
+        .update(cx, |_, window, _| native_view(window))
+        .unwrap();
+    let window = view.window().unwrap();
+    let before = window.frame().origin;
+    let press = NSPoint::new(before.x + 60., before.y + 60.);
+    let event = |kind, pointer: NSPoint| {
+        let origin = window.frame().origin;
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            NSPoint::new(pointer.x - origin.x, pointer.y - origin.y),
+            NSEventModifierFlags::empty(),
+            0.,
+            window.windowNumber(),
+            None,
+            1,
+            1,
+            0.,
+        )
+        .unwrap()
+    };
+    let at = |x: f64, y: f64| NSPoint::new(press.x + x, press.y + y);
+    let moved = || {
+        let origin = window.frame().origin;
+        (origin.x - before.x, origin.y - before.y)
+    };
+
+    // No button is held, so the window server refuses this drag.
+    view.mouseDown(&event(NSEventType::LeftMouseDown, press));
+    handle
+        .update(cx, |_, window, _| window.start_window_move())
+        .unwrap();
+    for step in 1..=8 {
+        let step = f64::from(step);
+        view.mouseDragged(&event(
+            NSEventType::LeftMouseDragged,
+            at(step * 5., step * -4.),
+        ));
+    }
+    assert_eq!(moved(), (40., -32.));
+
+    view.mouseUp(&event(NSEventType::LeftMouseUp, at(40., -32.)));
+    view.mouseDragged(&event(NSEventType::LeftMouseDragged, at(90., -90.)));
+    assert_eq!(
+        moved(),
+        (40., -32.),
+        "a released window stays where it was put"
+    );
 }
 
 #[test(window_manager)]

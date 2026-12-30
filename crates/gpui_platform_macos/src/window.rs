@@ -76,6 +76,7 @@ use std::{
 };
 
 mod native_views;
+mod window_move;
 
 const WINDOW_STATE_IVAR: &CStr = c"windowState";
 
@@ -701,6 +702,7 @@ struct MacWindowState {
     input_handler: Option<PlatformInputHandler>,
     last_key_equivalent: Option<KeyDownEvent>,
     last_left_mouse_down_event: Option<Retained<AnyObject>>,
+    window_move: Option<window_move::WindowMove>,
     synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
     native_titlebar_visible: bool,
@@ -1229,6 +1231,7 @@ impl MacWindow {
                     input_handler: None,
                     last_key_equivalent: None,
                     last_left_mouse_down_event: None,
+                    window_move: None,
                     synthetic_drag_counter: 0,
                     traffic_light_position: titlebar
                         .as_ref()
@@ -2596,27 +2599,7 @@ impl PlatformWindow for MacWindow {
     }
 
     fn start_window_move(&self) {
-        let (native_window, last_left_mouse_down_event) = {
-            let state = self.0.lock();
-            if state.simple_fullscreen_state.is_some() {
-                return;
-            }
-            (
-                state.native_window,
-                state.last_left_mouse_down_event.clone(),
-            )
-        };
-        let Some(last_left_mouse_down_event) = last_left_mouse_down_event else {
-            log::warn!("start_window_move declined: the left mouse button is not down");
-            return;
-        };
-
-        // AppKit asks for the original mouse-down event here. Given the later drag event, macOS 27
-        // often ends the move before it begins.
-        unsafe {
-            let event = Retained::as_ptr(&last_left_mouse_down_event);
-            let _: () = msg_send![native_window, performWindowDragWithEvent: event];
-        }
+        window_move::start(&self.0);
     }
 
     fn can_start_external_drag(&self) -> bool {
@@ -3338,6 +3321,9 @@ extern "C" fn handle_key_event(
 
 extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
+    if window_move::handle_event(&window_state, native_event) {
+        return;
+    }
     let weak_window_state = Rc::downgrade(&window_state);
     let mut lock = window_state.as_ref().lock();
     let window_height = lock.content_size().height;
